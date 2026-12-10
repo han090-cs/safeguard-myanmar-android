@@ -1,0 +1,74 @@
+name: Build & Release SafeGuard Myanmar APK
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, master]
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+
+      - name: Set up Java 17
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.10.2'
+
+      - name: Configure optional release keystore signing
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          if [ -n "$KEYSTORE_BASE64" ] && [ -n "$KEYSTORE_PASSWORD" ] && [ -n "$KEY_ALIAS" ] && [ -n "$KEY_PASSWORD" ]; then
+            echo "$KEYSTORE_BASE64" | base64 --decode > app/upload-keystore.jks
+            cat <<EOF > key.properties
+          storePassword=$KEYSTORE_PASSWORD
+          keyPassword=$KEY_PASSWORD
+          keyAlias=$KEY_ALIAS
+          storeFile=upload-keystore.jks
+          EOF
+            echo "Custom release keystore configured."
+          else
+            echo "No release keystore secrets set; using debug signing key."
+          fi
+
+      - name: Build Universal Release APK
+        run: gradle assembleRelease --no-daemon
+
+      - name: Publish Direct APK to GitHub Releases
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          VERSION=$(grep 'versionName = ' app/build.gradle.kts | head -n1 | sed -E 's/.*"([^"]+)".*/\1/')
+          TAG="v${VERSION}"
+          OUT_APK="/tmp/SafeGuard-Myanmar-${TAG}.apk"
+          cp app/build/outputs/apk/release/app-release.apk "$OUT_APK"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "$OUT_APK" --clobber
+          else
+            gh release create "$TAG" "$OUT_APK" \
+              --target "${{ github.sha }}" \
+              --title "မှီခိုရာ — SafeGuard Myanmar ${TAG}" \
+              --notes "Native Android App for SafeGuard Myanmar (https://safeguard-myanmar.vercel.app/) with Alert Notifications, Offline Emergency Dialer, and Optional Release Keystore Signing. Tap the .apk file below to download and install directly."
+          fi
+
+      - name: Upload APK Artifact (Backup)
+        uses: actions/upload-artifact@v4
+        with:
+          name: SafeGuard-Myanmar-APK
+          path: app/build/outputs/apk/release/app-release.apk
+          if-no-files-found: error
