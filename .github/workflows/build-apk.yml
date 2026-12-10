@@ -1,4 +1,4 @@
-name: Build & Release SafeGuard Myanmar APK
+name: Build & Release SafeGuard Myanmar Flutter APK
 
 on:
   workflow_dispatch:
@@ -21,54 +21,245 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - name: Set up Gradle
-        uses: gradle/actions/setup-gradle@v4
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
         with:
-          gradle-version: '8.10.2'
+          channel: stable
+          cache: true
 
-      - name: Configure optional release keystore signing
+      - name: Generate clean Flutter Android scaffold
+        run: flutter create --project-name myanmar --org com.safeguard --platforms android /tmp/sg_app
+
+      - name: Copy Flutter source and SafeGuard icon/splash resources
+        run: |
+          cp pubspec.yaml /tmp/sg_app/pubspec.yaml
+          rm -rf /tmp/sg_app/lib /tmp/sg_app/test
+          cp -r lib /tmp/sg_app/lib
+          if [ -d android_res ]; then
+            cp -r android_res/* /tmp/sg_app/android/app/src/main/res/
+          fi
+
+      - name: Configure AndroidManifest, Native GPS/Share/Dialer Bridge, and optional Keystore
         env:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
-          if [ -n "$KEYSTORE_BASE64" ] && [ -n "$KEYSTORE_PASSWORD" ] && [ -n "$KEY_ALIAS" ] && [ -n "$KEY_PASSWORD" ]; then
-            echo "$KEYSTORE_BASE64" | base64 --decode > app/upload-keystore.jks
-            cat <<EOF > key.properties
-          storePassword=$KEYSTORE_PASSWORD
-          keyPassword=$KEY_PASSWORD
-          keyAlias=$KEY_ALIAS
-          storeFile=upload-keystore.jks
-          EOF
-            echo "Custom release keystore configured."
-          else
-            echo "No release keystore secrets set; using debug signing key."
-          fi
+          python3 - <<'PY'
+          import base64
+          import os
+          import re
+          from pathlib import Path
+
+          app_root = Path('/tmp/sg_app/android/app')
+          manifest = app_root / 'src/main/AndroidManifest.xml'
+          s = manifest.read_text(encoding='utf-8')
+
+          perms = (
+              '    <uses-permission android:name="android.permission.INTERNET" />\n'
+              '    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />\n'
+              '    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />\n'
+              '    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />\n'
+              '    <application'
+          )
+          s = s.replace('<application', perms, 1)
+          s = re.sub(r'android:label="[^"]*"', 'android:label="မှီခိုရာ"', s, count=1)
+          manifest.write_text(s, encoding='utf-8')
+
+          for activity in (app_root / 'src/main').rglob('MainActivity.kt'):
+              old_code = activity.read_text(encoding='utf-8')
+              pkg_match = re.search(r'^package\s+[^\n]+', old_code, re.MULTILINE)
+              pkg_line = pkg_match.group(0) if pkg_match else 'package com.safeguard.myanmar'
+              new_kt = (
+                  f'{pkg_line}\n\n'
+                  'import android.Manifest\n'
+                  'import android.content.Context\n'
+                  'import android.content.Intent\n'
+                  'import android.content.pm.PackageManager\n'
+                  'import android.location.Location\n'
+                  'import android.location.LocationManager\n'
+                  'import android.net.Uri\n'
+                  'import androidx.core.app.ActivityCompat\n'
+                  'import androidx.core.content.ContextCompat\n'
+                  'import io.flutter.embedding.android.FlutterActivity\n'
+                  'import io.flutter.embedding.engine.FlutterEngine\n'
+                  'import io.flutter.plugin.common.MethodChannel\n\n'
+                  'class MainActivity : FlutterActivity() {\n'
+                  '    private var pendingLocResult: MethodChannel.Result? = null\n'
+                  '    private val locReqCode = 4091\n\n'
+                  '    override fun configureFlutterEngine(flutterEngine: FlutterEngine) {\n'
+                  '        super.configureFlutterEngine(flutterEngine)\n'
+                  '        MethodChannel(\n'
+                  '            flutterEngine.dartExecutor.binaryMessenger,\n'
+                  '            "com.safeguard.myanmar/native"\n'
+                  '        ).setMethodCallHandler { call, result ->\n'
+                  '            when (call.method) {\n'
+                  '                "getCurrentLocation" -> {\n'
+                  '                    val fine = ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED\n'
+                  '                    val coarse = ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED\n'
+                  '                    if (!fine && !coarse) {\n'
+                  '                        pendingLocResult = result\n'
+                  '                        ActivityCompat.requestPermissions(\n'
+                  '                            this,\n'
+                  '                            arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION),\n'
+                  '                            locReqCode\n'
+                  '                        )\n'
+                  '                    } else {\n'
+                  '                        result.success(readBestLocation())\n'
+                  '                    }\n'
+                  '                }\n'
+                  '                "openUrl" -> {\n'
+                  '                    val url = call.argument<String>("url")\n'
+                  '                    if (url.isNullOrBlank()) {\n'
+                  '                        result.success(false)\n'
+                  '                    } else {\n'
+                  '                        try {\n'
+                  '                            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {\n'
+                  '                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)\n'
+                  '                            })\n'
+                  '                            result.success(true)\n'
+                  '                        } catch (e: Exception) {\n'
+                  '                            result.error("URL_ERR", e.message, null)\n'
+                  '                        }\n'
+                  '                    }\n'
+                  '                }\n'
+                  '                "dialPhone" -> {\n'
+                  '                    val num = call.argument<String>("number") ?: ""\n'
+                  '                    try {\n'
+                  '                        startActivity(Intent(Intent.ACTION_DIAL, Uri.parse("tel:$num")))\n'
+                  '                        result.success(true)\n'
+                  '                    } catch (e: Exception) {\n'
+                  '                        result.error("DIAL_ERR", e.message, null)\n'
+                  '                    }\n'
+                  '                }\n'
+                  '                "shareText" -> {\n'
+                  '                    val text = call.argument<String>("text") ?: ""\n'
+                  '                    val subject = call.argument<String>("subject") ?: "SafeGuard Myanmar"\n'
+                  '                    try {\n'
+                  '                        val intent = Intent(Intent.ACTION_SEND).apply {\n'
+                  '                            type = "text/plain"\n'
+                  '                            putExtra(Intent.EXTRA_SUBJECT, subject)\n'
+                  '                            putExtra(Intent.EXTRA_TEXT, text)\n'
+                  '                        }\n'
+                  '                        startActivity(Intent.createChooser(intent, "Share"))\n'
+                  '                        result.success(true)\n'
+                  '                    } catch (e: Exception) {\n'
+                  '                        result.error("SHARE_ERR", e.message, null)\n'
+                  '                    }\n'
+                  '                }\n'
+                  '                else -> result.notImplemented()\n'
+                  '            }\n'
+                  '        }\n'
+                  '    }\n\n'
+                  '    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {\n'
+                  '        super.onRequestPermissionsResult(requestCode, permissions, grantResults)\n'
+                  '        if (requestCode == locReqCode) {\n'
+                  '            val cb = pendingLocResult\n'
+                  '            pendingLocResult = null\n'
+                  '            val granted = grantResults.any { it == PackageManager.PERMISSION_GRANTED }\n'
+                  '            cb?.success(if (granted) readBestLocation() else null)\n'
+                  '        }\n'
+                  '    }\n\n'
+                  '    @Suppress("MissingPermission")\n'
+                  '    private fun readBestLocation(): Map<String, Double>? {\n'
+                  '        return try {\n'
+                  '            val lm = getSystemService(Context.LOCATION_SERVICE) as LocationManager\n'
+                  '            var best: Location? = null\n'
+                  '            for (p in lm.getProviders(true)) {\n'
+                  '                val loc = lm.getLastKnownLocation(p) ?: continue\n'
+                  '                if (best == null || loc.accuracy < best.accuracy) best = loc\n'
+                  '            }\n'
+                  '            best?.let { mapOf("lat" to it.latitude, "lon" to it.longitude) }\n'
+                  '        } catch (_: Exception) {\n'
+                  '            null\n'
+                  '        }\n'
+                  '    }\n'
+                  '}\n'
+              )
+              activity.write_text(new_kt, encoding='utf-8')
+
+          ks_b64 = os.environ.get('KEYSTORE_BASE64', '').strip()
+          ks_pass = os.environ.get('KEYSTORE_PASSWORD', '').strip()
+          key_alias = os.environ.get('KEY_ALIAS', '').strip()
+          key_pass = os.environ.get('KEY_PASSWORD', '').strip()
+
+          if ks_b64 and ks_pass and key_alias and key_pass:
+              ks_path = app_root / 'upload-keystore.jks'
+              ks_path.write_bytes(base64.b64decode(ks_b64))
+              (app_root.parent / 'key.properties').write_text(
+                  f'storePassword={ks_pass}\n'
+                  f'keyPassword={key_pass}\n'
+                  f'keyAlias={key_alias}\n'
+                  f'storeFile={ks_path}\n',
+                  encoding='utf-8',
+              )
+              kts = app_root / 'build.gradle.kts'
+              if kts.exists():
+                  g = kts.read_text(encoding='utf-8')
+                  header = (
+                      'import java.util.Properties\n'
+                      'import java.io.FileInputStream\n'
+                      'val keystoreProperties = Properties()\n'
+                      'val keystorePropertiesFile = rootProject.file("key.properties")\n'
+                      'if (keystorePropertiesFile.exists()) {\n'
+                      '    keystoreProperties.load(FileInputStream(keystorePropertiesFile))\n'
+                      '}\n\n'
+                  )
+                  signing_block = (
+                      '    signingConfigs {\n'
+                      '        create("release") {\n'
+                      '            keyAlias = keystoreProperties.getProperty("keyAlias")\n'
+                      '            keyPassword = keystoreProperties.getProperty("keyPassword")\n'
+                      '            storeFile = file(keystoreProperties.getProperty("storeFile"))\n'
+                      '            storePassword = keystoreProperties.getProperty("storePassword")\n'
+                      '        }\n'
+                      '    }\n'
+                      '    buildTypes {'
+                  )
+                  g = header + g.replace('    buildTypes {', signing_block, 1)
+                  g = g.replace(
+                      'signingConfig = signingConfigs.getByName("debug")',
+                      'signingConfig = signingConfigs.getByName("release")',
+                  )
+                  kts.write_text(g, encoding='utf-8')
+              print('Configured custom release keystore signing.')
+          else:
+              print('No keystore secrets set; using default signing.')
+          PY
+
+      - name: Resolve Flutter dependencies
+        working-directory: /tmp/sg_app
+        run: flutter pub get
+
+      - name: Verify Dart code compiles cleanly
+        working-directory: /tmp/sg_app
+        run: flutter analyze lib --no-fatal-infos --no-fatal-warnings
 
       - name: Build Universal Release APK
-        run: gradle assembleRelease --no-daemon
+        working-directory: /tmp/sg_app
+        run: flutter build apk --release
 
       - name: Publish Direct APK to GitHub Releases
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          VERSION=$(grep 'versionName = ' app/build.gradle.kts | head -n1 | sed -E 's/.*"([^"]+)".*/\1/')
+          VERSION=$(grep '^version:' pubspec.yaml | awk '{print $2}' | cut -d'+' -f1)
           TAG="v${VERSION}"
           OUT_APK="/tmp/SafeGuard-Myanmar-${TAG}.apk"
-          cp app/build/outputs/apk/release/app-release.apk "$OUT_APK"
+          cp /tmp/sg_app/build/app/outputs/flutter-apk/app-release.apk "$OUT_APK"
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" "$OUT_APK" --clobber
           else
             gh release create "$TAG" "$OUT_APK" \
               --target "${{ github.sha }}" \
-              --title "မှီခိုရာ — SafeGuard Myanmar ${TAG}" \
-              --notes "Native Android App for SafeGuard Myanmar (https://safeguard-myanmar.vercel.app/) with Alert Notifications, Offline Emergency Dialer, and Optional Release Keystore Signing. Tap the .apk file below to download and install directly."
+              --title "မှီခိုရာ — SafeGuard Myanmar Native Flutter ${TAG}" \
+              --notes "100% Native Flutter Material 3 Android App for SafeGuard Myanmar — clean day-mode UI, MIMU 56k+ town search, GPS, 24h & 7-day forecast, DMH & USGS/GDACS alerts, crop calendar, nearest hospitals, offline caching & emergency hotlines."
           fi
 
       - name: Upload APK Artifact (Backup)
         uses: actions/upload-artifact@v4
         with:
-          name: SafeGuard-Myanmar-APK
-          path: app/build/outputs/apk/release/app-release.apk
+          name: SafeGuard-Myanmar-Flutter-APK
+          path: /tmp/sg_app/build/app/outputs/flutter-apk/app-release.apk
           if-no-files-found: error
