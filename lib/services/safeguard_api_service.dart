@@ -5,12 +5,12 @@ import '../models/weather_models.dart';
 
 class SafeGuardApiService {
   static const String baseUrl = 'https://safeguard-myanmar.vercel.app';
-  static const String currentVersion = '2.0.1';
+  static const String currentVersion = '2.0.2';
   static const String githubRepo = 'han090-cs/safeguard-myanmar-android';
 
   static const Map<String, String> _headers = {
     'Accept': 'application/json',
-    'User-Agent': 'SafeGuardMyanmarFlutter/2.0.1 (Android)',
+    'User-Agent': 'SafeGuardMyanmarFlutter/2.0.2 (Android)',
   };
 
   String _weatherCacheKey(double lat, double lon) =>

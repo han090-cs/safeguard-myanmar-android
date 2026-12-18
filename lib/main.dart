@@ -525,7 +525,7 @@ class _SafeGuardHomeState extends State<SafeGuardHome> {
           NavigationDestination(
             icon: const Icon(Icons.local_hospital_outlined),
             selectedIcon: const Icon(Icons.local_hospital),
-            label: _isMy ? 'ဆေးရုံ' : 'More',
+            label: _isMy ? 'ဆေးရုံ' : 'Hospitals',
           ),
         ],
       ),
