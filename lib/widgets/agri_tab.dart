@@ -25,7 +25,8 @@ class AgriTab extends StatelessWidget {
         ? 0.0
         : next3.map((d) => d.windGustMax).reduce((a, b) => a > b ? a : b);
 
-    final sprayOk = rain3d < 5 && maxGust < 25;
+    final hasData = next3.isNotEmpty;
+    final sprayOk = hasData && rain3d < 5 && maxGust < 25;
 
     return ListView(
       padding: const EdgeInsets.fromLTRB(16, 10, 16, 24),
@@ -78,9 +79,11 @@ class AgriTab extends StatelessWidget {
                   Expanded(
                     child: _chipStat(
                       isMy ? 'ဆေးဖျန်းရန်' : 'Spray Window',
-                      sprayOk
-                          ? (isMy ? 'သင့်တော်' : 'Good')
-                          : (isMy ? 'သတိပြု' : 'Caution'),
+                      !hasData
+                          ? (isMy ? 'မသိရ' : 'Unknown')
+                          : sprayOk
+                              ? (isMy ? 'သင့်တော်' : 'Good')
+                              : (isMy ? 'သတိပြု' : 'Caution'),
                     ),
                   ),
                 ],

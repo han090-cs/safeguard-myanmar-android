@@ -27,15 +27,14 @@ class PlaceLocation {
       name: (j['name'] ?? '').toString().trim(),
       region: (j['region'] ?? '').toString().trim(),
       regionMy: (j['region_my'] ?? j['region'] ?? '').toString().trim(),
-      lat: (j['latitude'] as num?)?.toDouble() ??
-          (j['lat'] as num?)?.toDouble() ??
-          21.9588,
-      lon: (j['longitude'] as num?)?.toDouble() ??
-          (j['lon'] as num?)?.toDouble() ??
-          96.0891,
+      lat: _num(j['latitude']) ?? _num(j['lat']) ?? 21.9588,
+      lon: _num(j['longitude']) ?? _num(j['lon']) ?? 96.0891,
       type: (j['type'] ?? 'Town').toString(),
     );
   }
+
+  static double? _num(dynamic v) =>
+      v is num ? v.toDouble() : double.tryParse('${v ?? ''}');
 
   Map<String, dynamic> toJson() => {
         'name': name,
@@ -410,8 +409,8 @@ class DmhAlert {
       id: (j['id'] ?? '').toString(),
       type: (j['type'] ?? 'other').toString(),
       active: j['active'] == true,
-      titleMy: t is Map ? (t['my'] ?? '').toString() : t.toString(),
-      titleEn: t is Map ? (t['en'] ?? '').toString() : t.toString(),
+      titleMy: t is Map ? (t['my'] ?? '').toString() : (t ?? '').toString(),
+      titleEn: t is Map ? (t['en'] ?? '').toString() : (t ?? '').toString(),
       summaryMy: s is Map ? (s['my'] ?? '').toString() : (s ?? '').toString(),
       summaryEn: s is Map ? (s['en'] ?? '').toString() : (s ?? '').toString(),
       url: (j['url'] ?? 'https://www.moezala.gov.mm/').toString(),
@@ -447,13 +446,15 @@ class ForecastAlert {
   String detail(bool isMy) => isMy ? detailMy : detailEn;
 
   factory ForecastAlert.fromJson(Map<String, dynamic> j) {
-    final t = (j['title'] as Map?) ?? {};
-    final d = (j['detail'] as Map?) ?? {};
+    final t = j['title'] is Map ? j['title'] as Map : {'my': j['title'], 'en': j['title']};
+    final d = j['detail'] is Map ? j['detail'] as Map : {'my': j['detail'], 'en': j['detail']};
     return ForecastAlert(
       kind: (j['kind'] ?? '').toString(),
       level: (j['level'] ?? 'watch').toString(),
       date: (j['date'] ?? '').toString(),
-      value: (j['value'] as num?)?.toDouble() ?? 0,
+      value: j['value'] is num
+          ? (j['value'] as num).toDouble()
+          : double.tryParse('${j['value'] ?? ''}') ?? 0,
       unit: (j['unit'] ?? '').toString(),
       titleMy: (t['my'] ?? '').toString(),
       titleEn: (t['en'] ?? '').toString(),
@@ -491,8 +492,12 @@ class HazardItem {
       kind: (j['kind'] ?? '').toString(),
       level: (j['level'] ?? 'info').toString(),
       title: (j['title'] ?? '').toString(),
-      magnitude: (j['magnitude'] as num?)?.toDouble(),
-      distanceKm: (j['distance_km'] as num?)?.round(),
+      magnitude: j['magnitude'] is num
+          ? (j['magnitude'] as num).toDouble()
+          : double.tryParse('${j['magnitude'] ?? ''}'),
+      distanceKm: j['distance_km'] is num
+          ? (j['distance_km'] as num).round()
+          : double.tryParse('${j['distance_km'] ?? ''}')?.round(),
       url: (j['url'] ?? '').toString(),
     );
   }
@@ -513,8 +518,12 @@ class RiverTrend {
 
   factory RiverTrend.fromJson(Map<String, dynamic> j) {
     return RiverTrend(
-      today: (j['today'] as num?)?.toDouble() ?? 0,
-      peak: (j['peak'] as num?)?.toDouble() ?? 0,
+      today: j['today'] is num
+          ? (j['today'] as num).toDouble()
+          : double.tryParse('${j['today'] ?? ''}') ?? 0,
+      peak: j['peak'] is num
+          ? (j['peak'] as num).toDouble()
+          : double.tryParse('${j['peak'] ?? ''}') ?? 0,
       unit: (j['unit'] ?? 'm³/s').toString(),
       source: (j['source'] ?? 'GloFAS').toString(),
     );
@@ -567,11 +576,19 @@ class HospitalItem {
       name: (j['name'] ?? j['name_en'] ?? 'Hospital').toString(),
       nameEn: (j['name_en'] ?? '').toString(),
       level: (j['level'] ?? j['level_en'] ?? '').toString(),
-      beds: (j['beds'] as num?)?.round(),
+      beds: j['beds'] is num
+          ? (j['beds'] as num).round()
+          : int.tryParse('${j['beds'] ?? ''}'),
       township: (j['township'] ?? j['township_en'] ?? '').toString(),
-      distanceKm: (j['distance_km'] as num?)?.toDouble() ?? 0,
-      lat: (j['latitude'] as num?)?.toDouble(),
-      lon: (j['longitude'] as num?)?.toDouble(),
+      distanceKm: j['distance_km'] is num
+          ? (j['distance_km'] as num).toDouble()
+          : double.tryParse('${j['distance_km'] ?? ''}') ?? 0,
+      lat: j['latitude'] is num
+          ? (j['latitude'] as num).toDouble()
+          : double.tryParse('${j['latitude'] ?? ''}'),
+      lon: j['longitude'] is num
+          ? (j['longitude'] as num).toDouble()
+          : double.tryParse('${j['longitude'] ?? ''}'),
       confidence: (j['confidence'] ?? '').toString(),
     );
   }

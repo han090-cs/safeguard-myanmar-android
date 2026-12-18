@@ -16,18 +16,30 @@ class NativeBridge {
     }
   }
 
-  static Future<void> openUrl(String url) async {
-    await _channel.invokeMethod<bool>('openUrl', {'url': url});
+  static Future<bool> openUrl(String url) async {
+    try {
+      return await _channel.invokeMethod<bool>('openUrl', {'url': url}) ?? false;
+    } catch (_) {
+      return false;
+    }
   }
 
-  static Future<void> dialPhone(String number) async {
-    await _channel.invokeMethod<bool>('dialPhone', {'number': number});
+  static Future<bool> dialPhone(String number) async {
+    try {
+      return await _channel.invokeMethod<bool>('dialPhone', {'number': number}) ?? false;
+    } catch (_) {
+      return false;
+    }
   }
 
-  static Future<void> shareText(String text, {String subject = 'SafeGuard Myanmar'}) async {
-    await _channel.invokeMethod<bool>('shareText', {
-      'text': text,
-      'subject': subject,
-    });
+  static Future<bool> shareText(String text, {String subject = 'SafeGuard Myanmar'}) async {
+    try {
+      return await _channel.invokeMethod<bool>('shareText', {
+        'text': text,
+        'subject': subject,
+      }) ?? false;
+    } catch (_) {
+      return false;
+    }
   }
 }

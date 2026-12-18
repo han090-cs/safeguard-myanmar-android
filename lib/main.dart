@@ -63,6 +63,7 @@ class _SafeGuardHomeState extends State<SafeGuardHome> {
   AppUpdateInfo? _update;
 
   int _tab = 0;
+  int _refreshGen = 0;
   bool _isMy = true;
   bool _loading = true;
   String? _error;
@@ -102,10 +103,13 @@ class _SafeGuardHomeState extends State<SafeGuardHome> {
   }
 
   Future<void> _refreshAll() async {
-    setState(() {
-      _loading = _weather == null;
-      _error = null;
-    });
+    final gen = ++_refreshGen;
+    if (mounted) {
+      setState(() {
+        _loading = _weather == null;
+        _error = null;
+      });
+    }
 
     // Show cached weather immediately if available
     if (_weather == null) {
@@ -118,40 +122,27 @@ class _SafeGuardHomeState extends State<SafeGuardHome> {
       }
     }
 
-    try {
-      final weatherFuture = _api.fetchWeather(_location.lat, _location.lon);
-      final alertsFuture = _api.fetchAlerts(
-        _location.lat,
-        _location.lon,
-        _location.region,
-      );
-      final hospitalsFuture = _api.fetchNearestHospitals(
-        _location.lat,
-        _location.lon,
-      );
-      final agriFuture = _api.fetchAgri(_location.lat, _location.lon);
+    final lat = _location.lat;
+    final lon = _location.lon;
+    final region = _location.region;
+    // Each section loads independently: one failing endpoint (e.g. hospitals)
+    // must not block alerts/agri, and stale results for an old location must
+    // not overwrite a newer selection.
+    final weatherFuture = _api.fetchWeather(lat, lon);
+    final alertsFuture = _api.fetchAlerts(lat, lon, region);
+    final hospitalsFuture = _api.fetchNearestHospitals(lat, lon);
+    final agriFuture = _api.fetchAgri(lat, lon);
 
+    try {
       final w = await weatherFuture;
-      if (mounted) {
+      if (mounted && gen == _refreshGen) {
         setState(() {
           _weather = w;
           _loading = false;
         });
       }
-
-      final al = await alertsFuture;
-      final hosp = await hospitalsFuture;
-      final ag = await agriFuture;
-
-      if (mounted) {
-        setState(() {
-          _alerts = al;
-          _hospitals = hosp;
-          _agri = ag;
-        });
-      }
     } catch (e) {
-      if (mounted) {
+      if (mounted && gen == _refreshGen) {
         setState(() {
           _loading = false;
           if (_weather == null) {
@@ -159,6 +150,20 @@ class _SafeGuardHomeState extends State<SafeGuardHome> {
           }
         });
       }
+    }
+
+    AlertsBundle? al;
+    var hosp = _hospitals;
+    AgriBundle? ag;
+    try { al = await alertsFuture; } catch (_) {}
+    try { hosp = await hospitalsFuture; } catch (_) {}
+    try { ag = await agriFuture; } catch (_) {}
+    if (mounted && gen == _refreshGen) {
+      setState(() {
+        if (al != null) _alerts = al;
+        _hospitals = hosp;
+        if (ag != null) _agri = ag;
+      });
     }
   }
 
@@ -186,6 +191,7 @@ class _SafeGuardHomeState extends State<SafeGuardHome> {
     final controller = TextEditingController();
     List<PlaceLocation> results = PlaceLocation.presetCities;
     bool searching = false;
+    var searchSeq = 0;
 
     await showModalBottomSheet<void>(
       context: context,
@@ -196,8 +202,10 @@ class _SafeGuardHomeState extends State<SafeGuardHome> {
         return StatefulBuilder(
           builder: (ctx, setSheetState) {
             Future<void> runSearch(String q) async {
+              final seq = ++searchSeq;
               setSheetState(() => searching = true);
               final found = await _api.searchMyanmarPlaces(q);
+              if (!ctx.mounted || seq != searchSeq) return;
               setSheetState(() {
                 results = found;
                 searching = false;
@@ -349,7 +357,7 @@ class _SafeGuardHomeState extends State<SafeGuardHome> {
       context: context,
       builder: (ctx) => AlertDialog(
         title: Text('Update အသစ် (v${info.latestVersion})'),
-        content: Text(info.notes),
+        content: SingleChildScrollView(child: Text(info.notes)),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(ctx),

@@ -5,12 +5,12 @@ import '../models/weather_models.dart';
 
 class SafeGuardApiService {
   static const String baseUrl = 'https://safeguard-myanmar.vercel.app';
-  static const String currentVersion = '2.0.0';
+  static const String currentVersion = '2.0.1';
   static const String githubRepo = 'han090-cs/safeguard-myanmar-android';
 
   static const Map<String, String> _headers = {
     'Accept': 'application/json',
-    'User-Agent': 'SafeGuardMyanmarFlutter/2.0 (Android)',
+    'User-Agent': 'SafeGuardMyanmarFlutter/2.0.1 (Android)',
   };
 
   String _weatherCacheKey(double lat, double lon) =>
@@ -120,6 +120,7 @@ class SafeGuardApiService {
           'lat': latS,
           'lon': lonS,
         }),
+        timeout: const Duration(seconds: 25),
       ),
     ]);
 
@@ -134,7 +135,28 @@ class SafeGuardApiService {
       final st = dmhJson['source_status'];
       if (st is Map<String, dynamic>) {
         dmhStale = st['stale'] == true || st['ok'] == false;
-        final checked = (st['last_checked'] ?? st['updated_at'] ?? '').toString();
+        // Top announcements live under source_status.watch; without these the
+        // app wrongly says "no DMH warnings" while an announcement is active.
+        final watch = (st['watch'] as List?) ?? [];
+        for (final w in watch) {
+          if (w is Map<String, dynamic>) {
+            final title = (w['title'] ?? w['title_en'] ?? '').toString().trim();
+            if (title.isEmpty) continue;
+            if (dmhAlerts.any((a) => a.id == (w['nid'] ?? '').toString())) continue;
+            dmhAlerts.add(DmhAlert(
+              id: (w['nid'] ?? '').toString(),
+              type: (w['kind'] ?? 'announcement').toString(),
+              active: false,
+              titleMy: title,
+              titleEn: (w['title_en'] ?? title).toString(),
+              summaryMy: '',
+              summaryEn: '',
+              url: (w['url_my'] ?? w['url_en'] ?? 'https://www.moezala.gov.mm/').toString(),
+              regions: const [],
+            ));
+          }
+        }
+        final checked = (st['last_success_at'] ?? st['last_checked'] ?? st['updated_at'] ?? dmhJson['updated_at'] ?? '').toString();
         if (checked.isNotEmpty) {
           dmhStatusText = checked.length > 16 ? checked.substring(0, 16).replaceAll('T', ' ') : checked;
         }
@@ -214,11 +236,15 @@ class SafeGuardApiService {
       }),
     );
     if (json == null) return [];
-    final list = (json['results'] as List?) ?? [];
-    return list
-        .whereType<Map<String, dynamic>>()
-        .map(HospitalItem.fromJson)
-        .toList();
+    try {
+      final list = (json['results'] as List?) ?? [];
+      return list
+          .whereType<Map<String, dynamic>>()
+          .map(HospitalItem.fromJson)
+          .toList();
+    } catch (_) {
+      return [];
+    }
   }
 
   Future<AgriBundle?> fetchAgri(double lat, double lon) async {
@@ -229,7 +255,7 @@ class SafeGuardApiService {
       }),
     );
     if (json == null) return null;
-
+    try {
     final locZone = (json['location_zone'] as Map<String, dynamic>?) ?? {};
     final zoneId = locZone['zone']?.toString();
     final zonesMap = (json['zones'] as Map<String, dynamic>?) ?? {};
@@ -252,6 +278,9 @@ class SafeGuardApiService {
       zoneNameEn: (zoneObj?['en'] ?? locZone['en'] ?? 'Myanmar Agro-Zone').toString(),
       crops: filtered.isNotEmpty ? filtered : allCrops,
     );
+    } catch (_) {
+      return null;
+    }
   }
 
   Future<AppUpdateInfo?> checkForUpdate() async {
@@ -313,11 +342,12 @@ class SafeGuardApiService {
     return false;
   }
 
-  Future<Map<String, dynamic>?> _safeGetJson(Uri uri) async {
+  Future<Map<String, dynamic>?> _safeGetJson(
+    Uri uri, {
+    Duration timeout = const Duration(seconds: 10),
+  }) async {
     try {
-      final resp = await http
-          .get(uri, headers: _headers)
-          .timeout(const Duration(seconds: 10));
+      final resp = await http.get(uri, headers: _headers).timeout(timeout);
       if (resp.statusCode == 200) {
         return jsonDecode(utf8.decode(resp.bodyBytes)) as Map<String, dynamic>;
       }
